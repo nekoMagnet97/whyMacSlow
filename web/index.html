@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="session" content="__SESSION_TOKEN__">
+  <title>Why Mac Slow</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/ui.js"></script>
+</head>
+<body>
+  <header class="top"><div class="shell header-inner">
+    <a class="brand" href="/" aria-label="Why Mac Slow home"><span class="brand-mark" aria-hidden="true">⌁</span> Why Mac Slow</a>
+    <span class="local"><i></i> Runs on this Mac</span>
+  </div></header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="title">
+      <div class="hero-copy">
+        <h1 id="title">What’s slowing<br>down your Mac?</h1>
+        <p>Take a snapshot of your Mac to see what’s using its resources and what you can do about it.</p>
+        <button id="scan" class="primary" type="button">Why is my Mac slow? <span aria-hidden="true">→</span></button>
+        <p id="status" class="status" role="status"></p>
+      </div>
+      <div class="scope" aria-hidden="true"><div class="scope-grid"></div><div class="scope-wave">▂▃▂▅▃▆▇▃▂▄▆▂</div></div>
+    </section>
+    <div class="section-heading"><h2>System snapshot</h2><span id="sample-label">Ready to scan</span></div>
+    <section id="metrics" class="metrics" aria-label="System metrics">
+      <article><h3><span aria-hidden="true">◈</span> CPU load</h3><strong id="cpu">—</strong><small id="cpu-note">Across all cores</small></article>
+      <article><h3><span aria-hidden="true">▤</span> Active RAM</h3><strong id="ram">—</strong><small id="ram-note">Active, wired and compressed</small></article>
+      <article><h3><span aria-hidden="true">▱</span> Free disk space</h3><strong id="disk">—</strong><small id="disk-note">Startup volume</small></article>
+      <article><h3><span aria-hidden="true">⇄</span> Network</h3><strong id="net">—</strong><small id="net-note">Wi-Fi and Ethernet traffic</small></article>
+    </section>
+    <div class="results">
+      <section class="panel" aria-labelledby="diagnosis-title">
+        <div class="panel-heading"><h2 id="diagnosis-title">Diagnosis</h2><span id="confidence" class="pill" hidden></span></div>
+        <p id="diagnosis-empty" class="muted">Run a scan to see the likely causes.</p>
+        <div id="findings" class="findings" aria-live="polite"></div>
+        <p id="source" class="muted fine" hidden></p>
+      </section>
+      <section class="panel chat" aria-labelledby="chat-title">
+        <div class="panel-heading"><h2 id="chat-title">Ask about this scan</h2></div>
+        <p id="chat-empty" class="muted">Scan your Mac to ask about processes, memory, or what to quit.</p>
+        <div id="messages" role="log" aria-label="Conversation"></div>
+        <button id="suggestion" class="suggestion" disabled type="button">What should I kill? <span aria-hidden="true">↗</span></button>
+        <form id="chat-form">
+          <input id="question" aria-label="Ask a follow-up question" placeholder="Ask a follow-up question…" autocomplete="off" maxlength="1000" required disabled>
+          <button id="send" type="submit" aria-label="Send question" disabled>↑</button>
+        </form>
+        <p id="chat-status" role="status" class="muted fine"></p>
+      </section>
+    </div>
+    <section id="evidence" class="panel details" hidden aria-labelledby="details-title">
+      <div class="panel-heading"><h2 id="details-title">Scan details</h2></div>
+      <details open><summary>Top processes</summary><p class="muted fine">CPU is measured relative to one core. RSS is resident memory.</p><div id="processes"></div></details>
+      <details><summary>Browser processes</summary><p class="muted fine">Resident memory is summed across browser processes and can include shared pages.</p><div id="browsers"></div></details>
+      <details><summary>Disk and network activity</summary><div id="activity"></div></details>
+      <details><summary>System events · last 30 minutes</summary><div id="events"></div></details>
+    </section>
+    <footer>Scans are kept in memory while the app runs.</footer>
+  </main>
+</body>
+</html>
