@@ -1,4 +1,4 @@
-"""Loopback-only UI and Ollama integration for Why Mac Slow."""
+"""Loopback-only UI and OpenAI integration for Why Mac Slow."""
 import argparse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,14 +8,22 @@ from pathlib import Path
 import re
 import secrets
 from threading import Lock, Timer
+from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
 import webbrowser
 
 from diagnostics import collect
 
+try:
+    import local_secrets
+except ModuleNotFoundError as error:
+    if error.name != "local_secrets":
+        raise
+    local_secrets = None
+
 WEB = Path(__file__).resolve().parent / "web"
-MODEL = os.environ.get("MAC_SLOW_MODEL", "qwen2.5:3b")
-OLLAMA = "http://127.0.0.1:11434"
+MODEL = os.environ.get("OPENAI_MODEL", "gpt-5-mini")
+RESPONSES_URL = "https://api.openai.com/v1/responses"
 TOKEN = secrets.token_urlsafe(24)
 SNAPSHOTS = deque(maxlen=12)
 SCAN_LOCK = Lock()
@@ -31,25 +39,75 @@ Advise saving work first. Never recommend terminating macOS services, arbitrary 
 Say when the evidence is inconclusive. Return only the requested JSON object."""
 
 
-def ollama(path, payload=None, timeout=2):
-    data = json.dumps(payload).encode() if payload is not None else None
-    request = Request(OLLAMA + path, data, {"Content-Type": "application/json"})
-    with OPENER.open(request, timeout=timeout) as result:
-        return json.loads(result.read(1024 * 1024))
+class GPTUnavailable(Exception):
+    """A safe, user-facing explanation of why GPT could not answer."""
 
 
-def local_model():
-    # Reject known cloud tags even when a local Ollama server can proxy them.
-    if "cloud" in MODEL.lower() or "/" in MODEL or not re.fullmatch(r"[A-Za-z0-9_.:-]+", MODEL):
-        return False
+def api_error(error):
     try:
-        return any(
-            MODEL in {item.get("name"), item.get("model")} and not item.get("remote_model")
-            and not item.get("remote_host") and item.get("size", 0) > 0
-            for item in ollama("/api/tags").get("models", [])
-        )
-    except (OSError, ValueError):
-        return False
+        body = json.loads(error.read(16384))["error"]
+        code = body.get("code")
+        kind = body.get("type")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        code = kind = None
+    if error.code == 401:
+        return "OpenAI rejected the API key (401). Update local_secrets.py with a valid key and restart the app."
+    if code == "model_not_found":
+        return f"OpenAI could not access {MODEL}. Check model access for this API project."
+    if error.code == 403:
+        return "The OpenAI API key or project lacks permission to make this request (403)."
+    if error.code == 429:
+        if kind == "insufficient_quota" or code in {"insufficient_quota", "billing_hard_limit_reached"}:
+            return "The OpenAI API project is out of quota (429). Check API billing, credits, and spending limits."
+        return "OpenAI rate-limited the request (429). Wait briefly and try again."
+    return f"OpenAI returned HTTP {error.code}. Try again or check the API project settings."
+
+
+def openai_key():
+    local_key = getattr(local_secrets, "OPENAI_API_KEY", "").strip()
+    return local_key or os.environ.get("OPENAI_API_KEY", "").strip()
+
+
+def openai_response(key, messages, question):
+    properties = (
+        {"answer": {"type": "string"}} if question else
+        {"findings": {"type": "array", "items": {"type": "string"}},
+         "confidence": {"type": "integer"}}
+    )
+    payload = {
+        "model": MODEL,
+        "instructions": SYSTEM,
+        "input": messages,
+        "store": False,
+        "max_output_tokens": 1600,
+        "text": {"format": {
+            "type": "json_schema", "name": "follow_up" if question else "diagnosis",
+            "strict": True,
+            "schema": {"type": "object", "properties": properties,
+                       "required": list(properties), "additionalProperties": False},
+        }},
+    }
+    request = Request(RESPONSES_URL, json.dumps(payload).encode(), {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    })
+    try:
+        with OPENER.open(request, timeout=45) as result:
+            response = json.loads(result.read(1024 * 1024))
+    except HTTPError as error:
+        with error:
+            raise GPTUnavailable(api_error(error)) from None
+    if response.get("status") != "completed":
+        reason = (response.get("incomplete_details") or {}).get("reason")
+        if reason == "max_output_tokens":
+            raise GPTUnavailable("GPT ran out of output tokens before it could answer.")
+        raise GPTUnavailable("OpenAI did not complete the response.")
+    output = [
+        content["text"]
+        for item in response["output"] if item["type"] == "message"
+        for content in item["content"] if content["type"] == "output_text"
+    ]
+    return json.loads("".join(output)) if output else None
 
 
 def format_gib(value):
@@ -78,10 +136,7 @@ def measured_summary(snapshot):
     return {"findings": findings[:4], "confidence": None, "source": "Measured summary"}
 
 
-def measured_answer(snapshot, question):
-    if not re.search(r"quit|close|kill|stop|force|end which", question, re.I):
-        return ("Free space is " + format_gib(snapshot["disk"]["free"]) +
-                ". This scan can show observed resource usage. Connect Ollama to ask open-ended follow-up questions.")
+def measured_quit_guidance(snapshot):
     apps = [app for app in snapshot["apps"] if app["rss"] >= 256 * 1024**2 or (app["cpu"] or 0) >= 25]
     apps.sort(key=lambda app: ((app["cpu"] or 0) >= 25, app["cpu"] or 0 if (app["cpu"] or 0) >= 25 else 0,
                                app["rss"]), reverse=True)
@@ -95,33 +150,45 @@ def measured_answer(snapshot, question):
 
 
 def model_response(snapshot, history=(), question=None):
+    key = openai_key()
+    if not key:
+        raise GPTUnavailable("No OpenAI API key is configured. Add it to local_secrets.py and restart the app.")
     if not MODEL_LOCK.acquire(blocking=False):
-        return None
+        raise GPTUnavailable("A GPT request is already running. Try again in a moment.")
     try:
-        if not local_model():
-            return None
-        context = {"role": "user", "content": "Measurements as JSON: " + json.dumps(snapshot)}
-        messages = [{"role": "system", "content": SYSTEM}, context]
-        messages.extend(history)
-        prompt = (question + '\nReturn {"answer": "plain text"}.' if question else
-                  'Explain the most likely causes with evidence. Return {"findings": ["one short paragraph per finding"], '
-                  '"confidence": 0}. Confidence is a subjective integer from 0 to 100, not a measured probability.')
-        messages.append({"role": "user", "content": prompt})
-        response = ollama("/api/chat", {"model": MODEL, "stream": False, "format": "json",
-                            "keep_alive": 0, "options": {"temperature": 0.2, "num_predict": 500},
-                            "messages": messages}, timeout=90)
-        value = json.loads(response["message"]["content"])
+        evidence = {name: value for name, value in snapshot.items() if name != "timestamp"}
+        evidence["processes"] = [
+            {field: value for field, value in process.items() if field != "pid"}
+            for process in snapshot["processes"]
+        ]
+        if evidence.get("events") is not None:
+            evidence["events"] = evidence["events"]["counts"]
+        context = {"role": "user", "content": "Measurements as JSON: " + json.dumps(evidence)}
+        prompt = (question if question else
+                  "Explain the most likely causes with evidence. Confidence is a subjective integer "
+                  "from 0 to 100, not a measured probability.")
+        messages = [context, *history, {"role": "user", "content": prompt}]
+        value = openai_response(key, messages, question)
+        if not isinstance(value, dict):
+            raise GPTUnavailable("GPT returned no usable answer.")
         if question:
-            answer = value["answer"]
-            return answer.strip()[:4000] if isinstance(answer, str) and answer.strip() else None
-        findings = value["findings"]
-        confidence = value["confidence"]
+            answer = value.get("answer")
+            if isinstance(answer, str) and answer.strip():
+                return answer.strip()[:4000]
+            raise GPTUnavailable("GPT returned no usable answer.")
+        findings = value.get("findings")
+        confidence = value.get("confidence")
         if (isinstance(findings, list) and findings and all(isinstance(item, str) and item.strip() for item in findings)
                 and type(confidence) is int and 0 <= confidence <= 100):
             return {"findings": [item.strip()[:750] for item in findings[:5]],
-                    "confidence": confidence, "source": "Local AI"}
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+                    "confidence": confidence, "source": "OpenAI GPT"}
+        raise GPTUnavailable("GPT returned no usable diagnosis.")
+    except TimeoutError:
+        raise GPTUnavailable("The OpenAI request timed out. Try again.") from None
+    except OSError:
+        raise GPTUnavailable("Could not connect to OpenAI. Check this Mac’s internet connection.") from None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise GPTUnavailable("OpenAI returned an unreadable response.") from None
     finally:
         MODEL_LOCK.release()
 
@@ -154,6 +221,7 @@ class Handler(BaseHTTPRequestHandler):
         data = (WEB / filename).read_bytes()
         if filename == "index.html":
             data = data.replace(b"__SESSION_TOKEN__", TOKEN.encode())
+            data = data.replace(b"__GPT_ENABLED__", b"true" if openai_key() else b"false")
         self.send_content(200, data, content_type + "; charset=utf-8")
 
     def do_POST(self):
@@ -194,17 +262,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "Enter a question of up to 1,000 characters."}, 400)
         with scan["lock"]:
             snapshot = scan["snapshot"]
-            if question is None:
-                result = model_response(snapshot) or measured_summary(snapshot)
-                return self.send_json(result)
-            question = question.strip()
-            answer = model_response(snapshot, scan["chat"][-6:], question)
-            result = {"source": "Local AI" if answer else "Measured guidance",
-                      "answer": answer or measured_answer(snapshot, question)}
+            try:
+                if question is None:
+                    return self.send_json(model_response(snapshot))
+                question = question.strip()
+                answer = model_response(snapshot, scan["chat"][-6:], question)
+            except GPTUnavailable as error:
+                if question is None:
+                    return self.send_json({**measured_summary(snapshot), "gptError": str(error)})
+                if re.search(r"quit|close|kill|stop|force|end which", question, re.I):
+                    return self.send_json({"source": "Measured guidance",
+                                           "answer": measured_quit_guidance(snapshot),
+                                           "gptError": str(error)})
+                return self.send_json({"error": str(error)}, 502)
             scan["chat"].extend([{"role": "user", "content": question},
-                                 {"role": "assistant", "content": result["answer"]}])
+                                 {"role": "assistant", "content": answer}])
             del scan["chat"][:-6]
-            self.send_json(result)
+            self.send_json({"source": "OpenAI GPT", "answer": answer})
 
 
 def main():

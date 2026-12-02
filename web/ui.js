@@ -6,6 +6,10 @@ const question = $("question");
 const session = document.querySelector('meta[name="session"]').content;
 const gib = (value) => value == null ? "Unavailable" : `${(value / 1024 ** 3).toFixed(1)} GiB`;
 const percent = (value) => value == null ? "Unavailable" : `${value}%`;
+const gptEnabled = document.querySelector('meta[name="gpt-enabled"]').content === "true";
+set("gpt-notice", gptEnabled
+  ? "For GPT analysis, this app sends scan metrics, process names, and chat to OpenAI."
+  : "GPT is off. Add your API key to local_secrets.py and restart the app.");
 let current;
 let scanning = false;
 let asking = false;
@@ -121,7 +125,9 @@ async function scan() {
     $("confidence").hidden = summary.confidence == null;
     set("confidence", `Confidence ${summary.confidence}%`);
     $("confidence").title = "Subjective model estimate";
-    set("source", summary.source === "Local AI" ? "Local AI · Confidence is a model estimate" : "Measured summary · Local model unavailable");
+    set("source", summary.source === "OpenAI GPT"
+      ? "OpenAI GPT · Confidence is a model estimate"
+      : `Measured summary · ${summary.gptError}`);
     $("source").hidden = false;
     set("status", "Scan complete.");
   } catch (error) {
@@ -153,7 +159,7 @@ async function ask(text) {
   try {
     const result = await post("/ask", { id: current, question: text });
     addMessage(result.answer, result.source);
-    set("chat-status", "");
+    set("chat-status", result.gptError || "");
   } catch (error) {
     question.value = text;
     set("chat-status", error.message);

@@ -8,16 +8,19 @@ python3 app.py
 
 The app opens at [127.0.0.1:8765](http://127.0.0.1:8765). Click **Why is my Mac slow?** to capture activity, see a diagnosis, and ask follow-up questions. Press Ctrl+C in the terminal to stop. Use `--no-open` to skip opening a browser or `--port 0` to take an available port.
 
-## Local AI
+## GPT diagnosis
 
-Install [Ollama](https://ollama.com/download/mac), start it, and download a model once.
+Create an [OpenAI API key](https://platform.openai.com/api-keys). If you don't already have `local_secrets.py`, copy the tracked example first.
 
 ```sh
-ollama pull qwen2.5:3b
-python3 app.py
+cp local_secrets.example.py local_secrets.py
 ```
 
-Choose a different installed local model with `MAC_SLOW_MODEL=model:tag python3 app.py`. Scans work without Ollama and provide a measured summary and basic quit guidance. With Ollama, the app sends a compact snapshot to the loopback API and uses the local model for diagnosis and open-ended chat. A confidence percentage is the model’s subjective estimate.
+Set `OPENAI_API_KEY` in `local_secrets.py`, then run `python3 app.py`. Git ignores this file. The app also accepts the `OPENAI_API_KEY` environment variable if the file's key is blank or missing.
+
+The app defaults to GPT-5 mini. Set `OPENAI_MODEL` to use another compatible model. API usage is billed by OpenAI. If GPT fails, the diagnosis shows the measured summary and the API failure. Follow-up chat shows why GPT could not answer and still offers measured quit guidance for quit questions.
+
+With GPT enabled, diagnosis requests send scan metrics, process and app names, and recent event counts to the [OpenAI Responses API](https://developers.openai.com/api/docs/quickstart). Follow-ups also send the question and recent chat history. Process IDs and event timestamps stay local. The app sets `store: false` on requests. Confidence is the model’s subjective estimate.
 
 ## What the scan measures
 

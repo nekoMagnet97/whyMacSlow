@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="session" content="__SESSION_TOKEN__">
+  <meta name="gpt-enabled" content="__GPT_ENABLED__">
   <title>Why Mac Slow</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/ui.js"></script>
@@ -11,7 +12,7 @@
 <body>
   <header class="top"><div class="shell header-inner">
     <a class="brand" href="/" aria-label="Why Mac Slow home"><span class="brand-mark" aria-hidden="true">⌁</span> Why Mac Slow</a>
-    <span class="local"><i></i> Runs on this Mac</span>
+    <span class="local"><i></i> Local scanning</span>
   </div></header>
   <main class="shell">
     <section class="hero" aria-labelledby="title">
@@ -19,6 +20,7 @@
         <h1 id="title">What’s slowing<br>down your Mac?</h1>
         <p>Take a snapshot of your Mac to see what’s using its resources and what you can do about it.</p>
         <button id="scan" class="primary" type="button">Why is my Mac slow? <span aria-hidden="true">→</span></button>
+        <p id="gpt-notice" class="status"></p>
         <p id="status" class="status" role="status"></p>
       </div>
       <div class="scope" aria-hidden="true"><div class="scope-grid"></div><div class="scope-wave">▂▃▂▅▃▆▇▃▂▄▆▂</div></div>
